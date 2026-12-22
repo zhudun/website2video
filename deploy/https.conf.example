@@ -1,0 +1,21 @@
+# Place in the host's Nginx HTTP configuration after setting the hostname and certificate paths.
+map $request_method $studio_submitter {
+    default "";
+    POST $binary_remote_addr;
+}
+limit_req_zone $studio_submitter zone=studio_submissions:1m rate=12r/m;
+
+server {
+    listen 443 ssl;
+    server_name video.example.com;
+    ssl_certificate /etc/letsencrypt/live/video.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/video.example.com/privkey.pem;
+    location / {
+        limit_req zone=studio_submissions burst=3 nodelay;
+        limit_req_status 429;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_pass http://127.0.0.1:8180;
+    }
+}
