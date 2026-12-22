@@ -1,0 +1,24 @@
+[Unit]
+Description=Website2Video %i
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+User=website2video
+StateDirectory=website2video
+StateDirectoryMode=0700
+WorkingDirectory=/opt/website2video
+EnvironmentFile=/opt/website2video/.env
+Environment=NODE_ENV=production SERVE_UI=1 DATA_DIR=/var/lib/website2video API_HOST=127.0.0.1 PORT=8180
+ExecStart=/opt/website2video/node server/%i.ts
+Restart=on-failure
+RestartSec=5
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
