@@ -65,7 +65,7 @@ api.get('/api/jobs/:id', async (req, res) => {
 })
 api.get('/api/jobs/:id/:file', async (req, res) => {
   const { id, file } = req.params as { id: string; file: string }
-  if (!['video.mp4', 'poster.png', 'caption.txt'].includes(file) ||
+  if (!['video.mp4', 'poster.png', 'caption.txt', 'strip.jpg'].includes(file) ||
       getJob(id, req.cookies.studio!)?.stage !== 'completed') return res.code(404).send()
   if (Object.hasOwn(req.query as object, 'download')) res.header('Content-Disposition', `attachment; filename="${file}"`)
   return res.sendFile(file, resolve(jobs, id))

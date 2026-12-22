@@ -179,4 +179,6 @@ export async function verify(dir: string) {
     '-af', 'volumedetect', '-f', 'null', '-'], { windowsHide: true })
   const peak = stderr.match(/max_volume:\s*(-?[\d.]+)/)
   if (stderr.includes('black_start:') || !peak || Number(peak[1]) < -60) throw new Error('Blank video or missing music.')
+  await run(ffmpeg, ['-nostdin', '-loglevel', 'error', '-y', '-i', file, '-vf',
+    'fps=1/2,scale=224:126,tile=12x1', '-frames:v', '1', '-q:v', '3', join(dir, 'strip.jpg')], { windowsHide: true })
 }
