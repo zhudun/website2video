@@ -10,6 +10,7 @@ import sharp from 'sharp'
 import { duration, fps, totalFrames, tracks, type Track } from '../shared.ts'
 import type { Site } from './capture.ts'
 import type { Scene, Story } from './story.ts'
+import { fontFamily } from './fonts.ts'
 
 const run = promisify(execFile)
 const require = createRequire(import.meta.url)
@@ -67,14 +68,14 @@ export async function encode(dir: string, track: Track, posterFrame: number,
 
 function text(ctx: SKRSContext2D, line: string, x: number, y: number, size: number, limit: number, color: string, center = false) {
   ctx.fillStyle = color
-  ctx.font = `bold ${size}px "Inter", "Arial", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif`
+  ctx.font = `bold ${size}px ${fontFamily}`
   ctx.textBaseline = 'middle'
   ctx.textAlign = center ? 'center' : 'left'
   ctx.fillText(line, x, y, limit)
 }
 
 function lines(ctx: SKRSContext2D, title: string, size: number, limit: number) {
-  ctx.font = `bold ${size}px "Inter", "Arial", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif`
+  ctx.font = `bold ${size}px ${fontFamily}`
   const words = new Intl.Segmenter(undefined, { granularity: 'word' }).segment(title)
   const result = ['']
   for (const { segment } of words) {
@@ -123,7 +124,9 @@ export async function render(dir: string, site: Site, story: Story, progress: (f
       ctx.roundRect(x, y, w, h, radius)
       ctx.clip()
       const image = images[asset]
-      const scale = Math.max(w / image.width, h / image.height) * zoom
+      const fit = site.assets[asset].typeset
+      const scale = fit ? Math.min(w / image.width, h / image.height) * (.94 + p * .06)
+        : Math.max(w / image.width, h / image.height) * zoom
       const iw = image.width * scale
       const ih = image.height * scale
       ctx.drawImage(image, x - (iw - w) * site.assets[asset].focus, y - (ih - h) * (.25 + p * .3), iw, ih)

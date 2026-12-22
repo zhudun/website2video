@@ -6,8 +6,6 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas'
 import sharp from 'sharp'
 
 if (!existsSync('dist/index.html')) throw new Error('Missing client build.')
-const { endpoint } = browserConfig()
-console.log('Browser mode', endpoint ? 'remote' : 'local')
 const encoders = execFileSync(ffmpeg, ['-hide_banner', '-encoders'], { encoding: 'utf8' })
 if (!encoders.includes('libx264') || !encoders.includes(' aac ')) throw new Error('H.264/AAC encoder missing.')
 execFileSync(ffprobe, ['-version'])
@@ -18,3 +16,5 @@ if (!/Noto Sans (CJK|SC)|Microsoft YaHei|PingFang|Source Han Sans|WenQuanYi/i.te
   console.warn('No known Chinese font detected. Check a Chinese export before publishing.')
 }
 console.log('Encoder, FFprobe, Canvas and Sharp are available.')
+const { endpoint, html } = browserConfig()
+console.log('Capture mode', html ? 'public HTML' : endpoint ? 'remote' : 'local')

@@ -4,7 +4,7 @@ import { chromium, type Browser } from 'playwright-core'
 import sharp from 'sharp'
 import { addressBook, localProxy, parseUrl } from './network.ts'
 
-export type Asset = { file: string; title: string; detail: string; focus: number; cropped?: boolean }
+export type Asset = { file: string; title: string; detail: string; focus: number; cropped?: boolean; typeset?: boolean }
 export type Site = {
   domain: string; name: string; headline: string; description: string; color: string
   action: string; assets: Asset[]
@@ -19,6 +19,7 @@ function chromePath() {
 }
 
 export function browserConfig() {
+  if (process.env.CAPTURE_MODE === 'html') return { html: true }
   const account = process.env.CLOUDFLARE_ACCOUNT_ID
   const custom = process.env.BROWSER_CDP_URL
   if (custom) return { endpoint: custom }
@@ -36,7 +37,8 @@ export async function capture(source: string, dir: string): Promise<Site> {
   const url = parseUrl(source)
   const resolve = addressBook()
   await resolve(url)
-  const { endpoint, token, executablePath } = browserConfig()
+  const { endpoint, token, executablePath, html } = browserConfig()
+  if (html) return (await import('./static.ts')).captureHtml(url, dir)
   const proxy = endpoint ? undefined : await localProxy(resolve)
   let browser: Browser | undefined
   let timer: NodeJS.Timeout | undefined
