@@ -78,7 +78,7 @@ export async function capture(source: string, dir: string): Promise<Site> {
       const domain = location.hostname.replace(/^www\./, '')
       const brand = domain.split('.')[0]
       const titles = document.title.split(/\s+[|–—-]\s+|[:|]/).map(s => s.trim())
-      const name = meta('og:site_name') || titles.find(s => s.toLowerCase().replace(/\s/g, '') === brand) ||
+      const name = titles.find(s => s.toLowerCase().replace(/\s/g, '') === brand) || meta('og:site_name') ||
         (titles[0].length <= 25 ? titles[0] : '') || brand[0].toUpperCase() + brand.slice(1)
       const paragraph = [...document.querySelectorAll('main p,section p,p')].find(el => visible(el) && text(el).length > 35)
       const description = meta('description') || meta('og:description') || text(paragraph)
