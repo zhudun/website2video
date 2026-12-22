@@ -5,3 +5,10 @@ __pycache__/
 .venv/
 .DS_Store
 .idea/
+.env.*
+!.env.example
+data/
+dist/
+output/
+.playwright-cli/
+*.log
