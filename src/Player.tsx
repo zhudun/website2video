@@ -1,6 +1,7 @@
 import { useRef, useState, type CSSProperties } from 'react'
 import { Maximize, Minimize, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react'
 import { duration, type Job } from '../shared.ts'
+import { studioPath } from './paths.ts'
 
 function clock(t: number) {
   return '0:' + Math.floor(t).toString().padStart(2, '0')
@@ -14,7 +15,7 @@ export function Player({ job, onPlay }: { job?: Job; onPlay: () => void }) {
   const [muted, setMuted] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [error, setError] = useState(false)
-  const path = job ? `/api/jobs/${job.id}` : '/sample'
+  const path = studioPath(job ? `/api/jobs/${job.id}` : '/sample')
   const ended = time >= duration
   const seek = (seconds: number) => {
     if (video.current) video.current.currentTime = seconds

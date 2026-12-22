@@ -14,7 +14,8 @@
     "build": "npm run check && vite build",
     "test": "node --test tests/*.test.ts",
     "smoke": "node --env-file-if-exists=.env tools/smoke.ts",
-    "release": "npm run build && node tools/release.ts"
+    "release": "npm run build && node tools/release.ts",
+    "release:video": "npm run check && vite build --base=/video/ && node tools/release.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

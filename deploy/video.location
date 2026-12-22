@@ -1,0 +1,14 @@
+# Include inside the existing HTTPS server block. The trailing slash strips
+# the mount point before forwarding the request to the local API.
+location = /video {
+    return 308 /video/;
+}
+location ^~ /video/ {
+    client_max_body_size 8k;
+    proxy_pass http://127.0.0.1:8180/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_cookie_path / /video/;
+    proxy_buffering off;
+}

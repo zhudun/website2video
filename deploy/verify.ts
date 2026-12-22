@@ -5,10 +5,11 @@ import type { Job } from '../shared.ts'
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:8180')
 if (origin.protocol !== 'https:' && origin.hostname !== '127.0.0.1') throw new Error('Use HTTPS for a remote check.')
+if (!origin.pathname.endsWith('/')) origin.pathname += '/'
 const started = Date.now()
 const elapsed = () => Math.round((Date.now() - started) / 1000)
 const request = (path: string, options?: RequestInit) =>
-  fetch(new URL(path, origin), { signal: AbortSignal.timeout(25000), redirect: 'error', ...options })
+  fetch(new URL(path.slice(1), origin), { signal: AbortSignal.timeout(25000), redirect: 'error', ...options })
 const page = await request('/')
 assert.equal(page.status, 200)
 assert.match(await page.text(), /id="root"/)

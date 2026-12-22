@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { tracks, type Job, type Options, type Stage, type Track } from '../shared.ts'
 import { Player } from './Player.tsx'
+import { currentPage, studioPath } from './paths.ts'
 import '@fontsource-variable/inter'
 import './style.css'
 
@@ -49,7 +50,7 @@ function Exports({ job }: { job: Job }) {
     {error && <p role="alert">Clipboard unavailable. Select the caption to copy.</p>}
     <div className="flex flex-wrap gap-2">
       {([['video.mp4', Film], ['poster.png', Image], ['caption.txt', FileText]] as const).map(([file, Icon]) =>
-        <a key={file} className="file" href={`/api/jobs/${job.id}/${file}?download`} download={file}>
+        <a key={file} className="file" href={studioPath(`/api/jobs/${job.id}/${file}?download`)} download={file}>
           <Icon size={16} />{file}<Download size={15} />
         </a>)}
     </div>
@@ -57,7 +58,7 @@ function Exports({ job }: { job: Job }) {
 }
 
 function App() {
-  const [page, setPage] = useState(location.pathname)
+  const [page, setPage] = useState(currentPage)
   const [light, setLight] = useState(localStorage.getItem('theme') === 'light')
   const [list, setList] = useState<Job[]>([])
   const [job, setJob] = useState<Job>()
@@ -81,7 +82,7 @@ function App() {
   function navigate(next: string) {
     stopMusic()
     setError('')
-    history.pushState({}, '', next)
+    history.pushState({}, '', studioPath(next))
     setPage(next)
     window.scrollTo({ top: 0 })
   }
@@ -97,7 +98,7 @@ function App() {
     localStorage.setItem('theme', light ? 'light' : 'dark')
   }, [light])
   useEffect(() => {
-    const pop = () => { stopMusic(); setError(''); setPage(location.pathname) }
+    const pop = () => { stopMusic(); setError(''); setPage(currentPage()) }
     addEventListener('popstate', pop)
     return () => removeEventListener('popstate', pop)
   }, [])
@@ -108,7 +109,7 @@ function App() {
     async function refresh() {
       let delay = 15000
       try {
-        const response = await fetch('/api/jobs')
+        const response = await fetch(studioPath('/api/jobs'))
         if (!response.ok) throw new Error()
         const data: { jobs: Job[]; translation: boolean } = await response.json()
         if (stopped) return
@@ -117,7 +118,7 @@ function App() {
         setTranslation(data.translation)
         if (data.jobs.some(isBusy)) delay = 2000
         if (id) {
-          const detail = await fetch(`/api/jobs/${id}`)
+          const detail = await fetch(studioPath(`/api/jobs/${id}`))
           if (stopped) return
           if (detail.status === 404) {
             setError('Video not found in this session.')
@@ -148,7 +149,7 @@ function App() {
     setError('')
     stopMusic()
     try {
-      const response = await fetch('/api/jobs', {
+      const response = await fetch(studioPath('/api/jobs'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, ...options }),
       })
       const result = await response.json()
@@ -164,7 +165,7 @@ function App() {
     if (track === audio) return stopMusic()
     document.querySelector('video')?.pause()
     const el = player.current!
-    el.src = `/api/music/${track}`
+    el.src = studioPath(`/api/music/${track}`)
     try { await el.play(); setAudio(track) }
     catch { setError('Audio preview unavailable.') }
   }
@@ -176,7 +177,7 @@ function App() {
   return <>
     <header>
       <div className="wrap flex items-center h-full">
-        <button className="brand flex items-center" onClick={reset}><img src="/mark.svg" alt="" />Website2Video</button>
+        <button className="brand flex items-center" onClick={reset}><img src={studioPath('/mark.svg')} alt="" />Website2Video</button>
         <nav className="flex items-stretch h-full">
           <button className={!historyPage ? 'active' : ''} onClick={() => navigate(job ? `/jobs/${job.id}` : '/')}><Clapperboard size={17} />Studio</button>
           <button className={historyPage ? 'active' : ''} onClick={() => navigate('/history')}><History size={18} />History{running > 0 && <b>{running}</b>}</button>
@@ -194,7 +195,7 @@ function App() {
         <Film size={38} /><h2>{online === false ? 'Reconnecting to studio' : 'No videos yet'}</h2>
         <button onClick={() => navigate('/')}><ArrowLeft size={16} /> Back to studio</button>
       </div> : list.map(item => <button className="record" key={item.id} onClick={() => navigate(`/jobs/${item.id}`)}>
-        {item.stage === 'completed' ? <img alt="" src={`/api/jobs/${item.id}/poster.png`} /> : <span className="placeholder"><Film /></span>}
+        {item.stage === 'completed' ? <img alt="" src={studioPath(`/api/jobs/${item.id}/poster.png`)} /> : <span className="placeholder"><Film /></span>}
         <span className="min-w-0"><strong>{item.name || host(item)}</strong><small>{host(item)} · {humanTime(item.created)}</small></span>
         <span className="state">{status[item.stage]}{isBusy(item) && ` ${item.progress}%`}</span><ArrowUpRight size={18} />
       </button>)}
