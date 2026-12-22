@@ -1,9 +1,9 @@
 import { createRequire } from 'node:module'
-import { spawn } from 'node:child_process'
+import { spawn, execFile } from 'node:child_process'
 import { once } from 'node:events'
 import { promisify } from 'node:util'
-import { execFile } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile, rename, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { createCanvas, loadImage, type SKRSContext2D } from '@napi-rs/canvas'
 import sharp from 'sharp'
@@ -19,7 +19,7 @@ function binary(name: 'ffmpeg' | 'ffprobe') {
   catch { return name }
 }
 export const ffmpeg = binary('ffmpeg')
-const ffprobe = binary('ffprobe')
+export const ffprobe = binary('ffprobe')
 const width = 1920
 const height = 1080
 const ease = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3)
@@ -28,6 +28,7 @@ export async function encode(dir: string, track: Track, posterFrame: number,
   draw: (ctx: SKRSContext2D, frame: number) => void, progress: (frame: number) => void) {
   const canvas = createCanvas(width, height)
   const ctx = canvas.getContext('2d')
+  const temporary = join(dir, `render-${randomUUID()}.mp4`)
   const audio = join('assets', 'music', `${track}-${tracks[track].bpm}bpm.wav`)
   const child = spawn(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba',
@@ -35,7 +36,7 @@ export async function encode(dir: string, track: Track, posterFrame: number,
     '-filter_threads', '1', '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast',
     '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k',
     '-af', 'apad,afade=t=in:st=0:d=0.24,afade=t=out:st=22.6:d=1.4', '-t', String(duration),
-    '-movflags', '+faststart', join(dir, 'video.mp4'),
+    '-movflags', '+faststart', temporary,
   ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'], timeout: 360000 })
   let error = ''
   child.stderr.on('data', b => { error = (error + b).slice(-1000) })
@@ -56,9 +57,11 @@ export async function encode(dir: string, track: Track, posterFrame: number,
     child.stdin.end()
     const [status] = await closed
     if (status !== 0) throw new Error(error || 'Encoder failed.')
+    await rename(temporary, join(dir, 'video.mp4'))
   } finally {
     if (child.exitCode === null) child.kill()
     await closed
+    await rm(temporary, { force: true })
   }
 }
 
@@ -106,7 +109,8 @@ export async function render(dir: string, site: Site, story: Story, progress: (f
     const { layout, headline, asset, start, end } = scene
     const p = (frame - start) / (end - start)
     const intro = ease((frame - start + 3) / 22)
-    const split = layout === 'split'
+    const cropped = site.assets[asset].cropped
+    const split = layout === 'split' || cropped
     const detail = layout === 'detail'
     const closing = layout === 'outro'
     const bg = split ? soft : ink
@@ -132,16 +136,23 @@ export async function render(dir: string, site: Site, story: Story, progress: (f
       text(ctx, [headline, site.domain].filter(Boolean).join('   /   '), 0, 90, 52, 1480, accent, true)
     } else {
       text(ctx, site.name, 98, 73, 37, 800, split ? ink : accent)
-      text(ctx, site.domain, 1410, 73, 30, 410, fg)
-      if (split) {
+      text(ctx, site.domain, 1610, 73, 30, 410, fg, true)
+      if (cropped) {
+        const image = images[asset]
+        const scale = Math.min(923 / image.width, 640 / image.height) * (.93 + p * .07)
+        const w = image.width * scale
+        const h = image.height * scale
+        screen(1310 - w / 2 + (1 - intro) * 220, 540 - h / 2, w, h, 1, 20)
+        text(ctx, String(index).padStart(2, '0'), 100, 244, 42, 200, ink)
+      } else if (split) {
         screen(830 + 120 * (1 - intro), 157, 1140, 786, 1 + .09 * p, 24)
         ctx.fillStyle = ink
         ctx.fillRect(100, 243, 120 * intro, 9)
       } else if (detail) {
         screen(95, 136 + (1 - intro) * 80, 1730, 690, 1.02 + .17 * p, 25)
       } else {
-        const w = 1344 + p * 60
-        screen((width - w) / 2, 311 + (1 - intro) * 150, w, w * 9 / 16, 1, 22)
+        const w = 1240 + p * 64
+        screen((width - w) / 2, 296 + (1 - intro) * 150, w, w * 9 / 16, 1, 22)
       }
       const size = split ? (headline.length > 40 ? 65 : 87) : (headline.length > 35 ? 60 : 76)
       const limit = split ? 660 : 1690
@@ -163,6 +174,9 @@ export async function render(dir: string, site: Site, story: Story, progress: (f
   }, progress)
 }
 
+// Preserve titles against dark brand colors. Only near-zero luma counts as black.
+export const blackCheck = 'fps=2,scale=320:-2,blackdetect=d=2:pix_th=0.025:pic_th=0.995'
+
 export async function verify(dir: string) {
   const file = join(dir, 'video.mp4')
   const { stdout } = await run(ffprobe, ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', file], { windowsHide: true })
@@ -171,14 +185,18 @@ export async function verify(dir: string) {
   const audio = streams.find((s: {codec_type: string}) => s.codec_type === 'audio')
   const poster = await sharp(join(dir, 'poster.png')).metadata()
   const caption = await readFile(join(dir, 'caption.txt'), 'utf8')
-  if (video?.codec_name !== 'h264' || video.width !== width || video.height !== height ||
-      Number(video.nb_frames) !== totalFrames || audio?.codec_name !== 'aac' ||
-      Math.abs(Number(format.duration) - duration) > .12 || poster.format !== 'png' ||
-      poster.width !== width || poster.height !== height || !caption.trim()) throw new Error('Invalid media export.')
-  const { stderr } = await run(ffmpeg, ['-nostdin', '-threads', '2', '-i', file, '-vf', 'fps=2,scale=320:-2,blackdetect=d=2',
+  if (video?.codec_name !== 'h264' || video.width !== width || video.height !== height) throw new Error('Video format mismatch.')
+  if (Number(video.nb_frames) !== totalFrames || !(Math.abs(Number(format.duration) - duration) <= .12)) {
+    throw new Error(`Unexpected frame count or duration (${video.nb_frames}, ${format.duration}).`)
+  }
+  if (audio?.codec_name !== 'aac') throw new Error('Missing AAC audio.')
+  if (poster.format !== 'png' || poster.width !== width || poster.height !== height) throw new Error('Invalid poster.')
+  if (!caption.trim()) throw new Error('Empty caption.')
+  const { stderr } = await run(ffmpeg, ['-nostdin', '-threads', '2', '-i', file, '-vf', blackCheck,
     '-af', 'volumedetect', '-f', 'null', '-'], { windowsHide: true })
   const peak = stderr.match(/max_volume:\s*(-?[\d.]+)/)
-  if (stderr.includes('black_start:') || !peak || Number(peak[1]) < -60) throw new Error('Blank video or missing music.')
+  if (stderr.includes('black_start:')) throw new Error(`Black video segment ${stderr.match(/black_start:.*$/m)?.[0]}`)
+  if (!peak || Number(peak[1]) < -60) throw new Error('Missing music.')
   await run(ffmpeg, ['-nostdin', '-loglevel', 'error', '-y', '-i', file, '-vf',
     'fps=1/2,scale=224:126,tile=12x1', '-frames:v', '1', '-q:v', '3', join(dir, 'strip.jpg')], { windowsHide: true })
 }

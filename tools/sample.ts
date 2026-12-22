@@ -133,8 +133,10 @@ function draw(ctx: SKRSContext2D, frame: number) {
   ctx.fillRect(-25, -15, 124, 62)
   label('Alex', 37, 15, 32, ink)
 }
-await sharp(cloth.toBuffer('image/png')).resize(800).jpeg().toFile('out/cloth.jpg')
-if (!process.argv.includes('--preview')) {
+if (process.argv.includes('--preview')) {
+  await mkdir('out', { recursive: true })
+  await sharp(cloth.toBuffer('image/png')).resize(800).jpeg().toFile('out/cloth.jpg')
+} else {
   await encode(path, 'upbeat', 0, draw, () => {})
   await writeFile(`${path}/caption.txt`, 'Forma. Bring ideas together.')
   await verify(path)

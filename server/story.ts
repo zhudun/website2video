@@ -38,17 +38,20 @@ function fromSite(site: Site): Script {
   const intro = shorten(tagline, 190)
   const zh = /[\u4e00-\u9fff]/u.test(copy)
   const punctuation = /[.!?。！？…]$/.test(intro) ? '' : zh ? '。' : '.'
-  const caption = `${site.name}${zh ? '｜' : ' · '}${intro}${punctuation} ${site.action || (zh ? '了解更多' : 'Explore')} ${site.domain}`
+  const prefix = intro.toLowerCase().includes(site.name.toLowerCase()) ? '' : `${site.name}${zh ? '｜' : ' · '}`
+  const caption = `${prefix}${intro}${punctuation} ${zh ? '了解更多' : 'Explore'} ${site.domain}`
   const shots: Script['shots'] = site.assets.map((asset, index) => ({
     asset: index, headline: shorten(asset.title || title, 65), evidence: asset.title,
     layout: index === 0 ? 'showcase' : asset.title.length > 34 || index % 2 ? 'split' : 'detail',
   }))
   if (shots.length < 3) {
-    const lines = site.description.split(/[.!?。！？]\s*/).filter(s => s.length > 10)
+    const lines = [...site.assets.slice(1).map(a => a.detail), site.description]
+      .flatMap(line => line.split(/(?<=[.!?。！？])\s+/))
+      .filter(s => s.length > 10 && !s.includes(title))
     while (shots.length < 3) {
-      const asset = shots.length - 1
-      const line = lines.shift() || site.assets[asset]?.detail || site.action || site.name
-      shots.push({ asset: Math.min(asset, site.assets.length - 1), headline: shorten(line, 62),
+      const line = lines.shift() || site.action || site.name
+      const asset = Math.max(0, site.assets.findIndex(a => a.detail.includes(line)))
+      shots.push({ asset, headline: shorten(line, 75),
         layout: shots.length === 1 ? 'split' : 'detail', evidence: line })
     }
   }

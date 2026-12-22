@@ -1,11 +1,14 @@
-import { mkdir, rm } from 'node:fs/promises'
+import { mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { advance, db, jobs } from './db.ts'
-import { capture, type Site } from './capture.ts'
+import { browserConfig, capture, type Site } from './capture.ts'
 import { storyboard, type Story } from './story.ts'
 import { render, verify } from './video.ts'
 import { totalFrames, type Job } from '../shared.ts'
+
+if (process.connected) process.once('disconnect', () => process.exit(0))
+browserConfig()
 
 type RecordJob = Job & { site: string | null; story: string | null }
 // One worker owns this queue. On restart, reuse complete checkpoints and overwrite partial exports.
@@ -38,11 +41,14 @@ async function processJob(job: RecordJob) {
     await task
     advance(id, 'completed', 100)
     console.log('completed', id, story.source, `${Date.now() - job.created}ms`)
-    await Promise.allSettled(site.assets.map(a => rm(join(dir, a.file), { force: true })))
+    const files = await readdir(dir).catch(() => [])
+    await Promise.allSettled(files.filter(file => /^shot-\d+\.jpg$|^render-.*\.mp4$/.test(file))
+      .map(file => rm(join(dir, file), { force: true })))
   } catch (error) {
     console.error('failed', id, error instanceof Error ? error.name : 'Error', message)
+    if (message.startsWith('Export checks') && error instanceof Error) console.error(error.message.slice(-800))
     advance(id, 'failed', 0, message)
-    await rm(dir, { force: true, recursive: true }).catch(() => {})
+    if (!process.env.KEEP_FAILED_OUTPUTS) await rm(dir, { force: true, recursive: true }).catch(() => {})
   } finally {
     active.delete(id)
   }

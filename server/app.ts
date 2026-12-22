@@ -17,9 +17,10 @@ const input = z.object({
 })
 const dev = process.argv.includes('--dev')
 const production = process.env.NODE_ENV === 'production'
+const serveUI = !dev && (!production || process.env.SERVE_UI === '1')
 const api = Fastify({ bodyLimit: 4096 })
 await api.register(cookie)
-await api.register(files, { root: resolve('dist'), serve: !dev && !production, wildcard: false })
+await api.register(files, { root: resolve(serveUI ? 'dist' : 'assets/music'), serve: serveUI, wildcard: false })
 api.get('/health', async () => ({ ok: true }))
 api.get('/api/music/:track', async (req, res) => {
   const { track } = req.params as { track: Track }
@@ -71,12 +72,13 @@ api.get('/api/jobs/:id/:file', async (req, res) => {
   return res.sendFile(file, resolve(jobs, id))
 })
 api.setNotFoundHandler((req, res) => {
-  if (!dev && !production && !req.url.startsWith('/api/')) return res.sendFile('index.html')
+  if (serveUI && !req.url.startsWith('/api/')) return res.sendFile('index.html')
   return res.code(404).send({ error: 'Not found.' })
 })
-await api.listen({ port: Number(process.env.PORT || 4180), host: production ? '0.0.0.0' : '127.0.0.1' })
+await api.listen({ port: Number(process.env.PORT || 4180), host: process.env.API_HOST || '127.0.0.1' })
+process.send?.({ origin: api.listeningOrigin })
 if (!production) {
-  const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)))
+  const child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [], { execArgv: [] })
   child.once('exit', () => process.exit(1))
   process.once('exit', () => child.kill())
   if (dev) {

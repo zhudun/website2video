@@ -4,7 +4,7 @@ import { chromium, type Browser } from 'playwright-core'
 import sharp from 'sharp'
 import { addressBook, localProxy, parseUrl } from './network.ts'
 
-export type Asset = { file: string; title: string; detail: string; focus: number }
+export type Asset = { file: string; title: string; detail: string; focus: number; cropped?: boolean }
 export type Site = {
   domain: string; name: string; headline: string; description: string; color: string
   action: string; assets: Asset[]
@@ -18,13 +18,25 @@ function chromePath() {
   ].find(file => file && existsSync(file))
 }
 
+export function browserConfig() {
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID
+  const custom = process.env.BROWSER_CDP_URL
+  if (custom) return { endpoint: custom }
+  const token = process.env.CLOUDFLARE_API_TOKEN
+  if (account || token) {
+    if (!account || !token) throw new Error('Browser Run requires both an account ID and an API token.')
+    return { endpoint: `wss://api.cloudflare.com/client/v4/accounts/${account}/browser-run/devtools/browser`, token }
+  }
+  const executablePath = chromePath() || chromium.executablePath()
+  if (!existsSync(executablePath)) throw new Error('Configure Browser Run, BROWSER_CDP_URL or an installed CHROME_PATH.')
+  return { executablePath }
+}
+
 export async function capture(source: string, dir: string): Promise<Site> {
   const url = parseUrl(source)
   const resolve = addressBook()
   await resolve(url)
-  const endpoint = process.env.BROWSER_CDP_URL
-  const token = process.env.CLOUDFLARE_API_TOKEN
-  if (!endpoint && process.env.NODE_ENV === 'production') throw new Error('Remote browser not configured.')
+  const { endpoint, token, executablePath } = browserConfig()
   const proxy = endpoint ? undefined : await localProxy(resolve)
   let browser: Browser | undefined
   let timer: NodeJS.Timeout | undefined
@@ -32,7 +44,7 @@ export async function capture(source: string, dir: string): Promise<Site> {
     browser = endpoint
       ? await chromium.connectOverCDP(endpoint, { timeout: 18000, headers: token ? { Authorization: `Bearer ${token}` } : {} })
       : await chromium.launch({
-          executablePath: chromePath(), chromiumSandbox: true,
+          executablePath, chromiumSandbox: true,
           proxy: { server: proxy!.url, bypass: '<-loopback>' },
           args: ['--disable-background-networking', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
         })
@@ -81,8 +93,9 @@ export async function capture(source: string, dir: string): Promise<Site> {
       const name = titles.find(s => s.toLowerCase().replace(/\s/g, '') === brand) || meta('og:site_name') ||
         (titles[0].length <= 25 ? titles[0] : '') || brand[0].toUpperCase() + brand.slice(1)
       const paragraph = [...document.querySelectorAll('main p,section p,p')].find(el => visible(el) && text(el).length > 35)
-      const description = meta('description') || meta('og:description') || text(paragraph)
       const headline = (text(hero) || meta('og:title') || document.title).slice(0, 160)
+      const descriptions = [text(hero?.parentElement?.querySelector('p')), meta('description'), meta('og:description'), text(paragraph)]
+      const description = descriptions.find(line => line.length > 38 && !line.includes(headline)) || descriptions.find(Boolean) || ''
       const buttons = [...document.querySelectorAll('a,button')].filter(el => visible(el) && text(el).length < 35)
       const action = text(buttons.find(el => /^(get started|try|start|download|explore|shop|discover|立即|开始|免费|下载|探索)/i.test(text(el))))
       const colors = buttons.map(el => getComputedStyle(el).backgroundColor)
@@ -92,14 +105,22 @@ export async function capture(source: string, dir: string): Promise<Site> {
       }) || meta('theme-color')
       const regions = heads.filter(el => {
         const y = el.getBoundingClientRect().top + scrollY
-        return el !== hero && y > 570 && y < 16000 && text(el).length > 3 &&
-          !/cookie|newsletter|frequently asked|testimonials|privacy|faq|sign up|subscribe/i.test(text(el))
+        return el !== hero && y > 420 && y < 16000 && text(el).length > 3 &&
+          !/cookie|newsletter|frequently asked|testimonials|privacy|faq|sign up|subscribe|sponsor|supported by|partners|community|赞助|合作伙伴|隐私|常见问题|订阅/i.test(text(el))
       }).slice(0, 28).map(el => {
         const rect = el.getBoundingClientRect()
         const block = el.closest('article,section') || el.parentElement?.parentElement
-        const detail = text(el.parentElement?.querySelector('p') || block?.querySelector('p')).slice(0, 250)
+        const paragraph = el.parentElement?.querySelector('p')
+        const detail = text(paragraph || block?.querySelector('p')).slice(0, 250)
+        const bottom = paragraph?.getBoundingClientRect().bottom || rect.bottom
+        const parent = el.parentElement!.getBoundingClientRect()
+        // A compact feature column should not include unrelated content below its row.
+        const crop = paragraph && parent.width > 160 && parent.width < 680 && bottom - rect.top < 540
+          ? { left: Math.max(0, Math.floor(parent.left)), right: Math.min(1440, Math.ceil(parent.right)),
+              top: Math.round(rect.top + scrollY) - 18, bottom: Math.round(bottom + scrollY) + 24 }
+          : undefined
         return { y: Math.round(rect.top + scrollY), title: text(el).slice(0, 110), detail,
-          focus: Math.min(.78, Math.max(.22, (rect.left + rect.width / 2) / innerWidth)) }
+          focus: Math.min(.78, Math.max(.22, (rect.left + rect.width / 2) / innerWidth)), crop }
       })
       return { domain, name: name.slice(0, 40), headline, description: description.slice(0, 500),
         action, color, regions, body: text(document.body).slice(0, 500), height: document.body.scrollHeight }
@@ -109,29 +130,37 @@ export async function capture(source: string, dir: string): Promise<Site> {
         (!site.description && !regions.length && body.length < 70)) throw new Error('No usable public content.')
     const assets: Asset[] = []
     const hashes: Buffer[] = []
-    const positions = [{ y: 0, title: site.headline, detail: site.description, focus: .5 }]
-    for (const region of regions) {
+    const positions: typeof regions = [{ y: 0, title: site.headline, detail: site.description, focus: .5, crop: undefined }]
+    for (const region of regions.sort((a, b) => Number(!!b.detail) - Number(!!a.detail))) {
       const y = Math.max(0, Math.min(height - 810, region.y - 138))
-      if (positions.every(previous => Math.abs(previous.y - y) > 425)) positions.push({ ...region, y })
+      const sameRow = positions.filter(previous => Math.abs(previous.y - y) < 300)
+      if (!sameRow.length || (region.crop && sameRow.every(previous => previous.crop &&
+          Math.abs(previous.focus - region.focus) > .12))) positions.push({ ...region, y })
       if (positions.length >= 5) break
     }
-    if (positions.length === 1 && height > 1350) {
-      positions.push({ y: 590, title: site.description || site.headline, detail: '', focus: .5 })
-    }
+    positions.sort((a, b) => a.y - b.y)
     const cdp = await context.newCDPSession(page)
-    for (const { y, ...item } of positions) {
-      await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), y)
-      await page.waitForTimeout(y ? 650 : 200)
-      const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 94 })
-      const shot = Buffer.from(data, 'base64')
+    let previousY = -1
+    let shot: Buffer | undefined
+    for (const { y, crop, ...item } of positions) {
+      if (previousY !== y || !shot) {
+        await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), y)
+        await page.waitForTimeout(y ? 650 : 200)
+        const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 94 })
+        shot = Buffer.from(data, 'base64')
+        previousY = y
+      }
       const image = sharp(shot)
-      const hash = await image.clone().resize(20, 12).greyscale().raw().toBuffer()
+      const cropped = !!crop && crop.top >= y && crop.bottom <= y + 810 &&
+        crop.bottom - crop.top > 80 && crop.right - crop.left > 160
+      if (cropped) image.extract({ left: crop.left, top: crop.top - y, width: crop.right - crop.left, height: crop.bottom - crop.top })
+      const hash = await image.clone().resize(40, 24, { fit: 'fill' }).greyscale().raw().toBuffer()
       if (Math.max(...hash) - Math.min(...hash) < 10 ||
           hashes.some(h => hash.reduce((d, x, i) => d + Math.abs(x - h[i]), 0) / hash.length < 4)) continue
       hashes.push(hash)
       const file = `shot-${assets.length}.jpg`
-      await image.resize(1440, 810).jpeg({ quality: 95 }).toFile(join(dir, file))
-      assets.push({ file, ...item })
+      await image.jpeg({ quality: 95 }).toFile(join(dir, file))
+      assets.push({ file, ...item, cropped })
     }
     if (!assets.length) throw new Error('The website did not produce a visible image.')
     return { ...site, assets }
