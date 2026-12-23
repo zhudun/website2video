@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseUrl, publicAddress } from '../server/network.ts'
-import { storyboard, validateScript } from '../server/story.ts'
+import { storyboard, validateScript, LanguageError } from '../server/story.ts'
 import { totalFrames } from '../shared.ts'
 
 const site = {
@@ -31,6 +31,32 @@ test('storyboard references require an existing asset and evidence', () => {
   assert.deepEqual(validateScript(script, site), script)
   assert.throws(() => validateScript({ ...script, shots: Array(3).fill({ ...shot, asset: 4 }) }, site))
   assert.throws(() => validateScript({ ...script, shots: Array(3).fill({ ...shot, evidence: 'Unsupported' }) }, site))
+  assert.deepEqual(validateScript(script, site, 'en'), script)
+  assert.throws(() => validateScript(script, site, 'zh'), LanguageError)
+  const translated = {
+    ...script, caption: '一起整理团队的设计项目。',
+    shots: Array(3).fill({ ...shot, headline: '共同规划项目' }),
+  }
+  assert.deepEqual(validateScript(translated, site, 'zh'), translated)
+  assert.throws(() => validateScript(translated, site, 'en'), LanguageError)
+})
+test('explicit language works without a model when the website already matches', async () => {
+  delete process.env.MODEL_API_KEY
+  delete process.env.DASHSCOPE_API_KEY
+  const english = await storyboard(site, '.', { language: 'en', music: 'auto' })
+  assert.equal(english.source, 'site')
+  assert.ok(english.caption.includes('Explore'))
+  assert.equal(english.scenes.at(-1)?.headline, 'Explore')
+  const chineseSite = {
+    ...site, name: '团队空间', headline: '让团队协作更简单', description: '为团队整理任务和计划。', action: '立即开始',
+    assets: site.assets.map(asset => ({ ...asset, title: '一起规划项目', detail: '与团队一起管理任务和计划。' })),
+  }
+  const chinese = await storyboard(chineseSite, '.', { language: 'zh', music: 'auto' })
+  assert.equal(chinese.source, 'site')
+  assert.ok(chinese.caption.includes('了解更多'))
+  assert.equal(chinese.scenes.at(-1)?.headline, '了解更多')
+  await assert.rejects(storyboard(site, '.', { language: 'zh', music: 'auto' }), LanguageError)
+  await assert.rejects(storyboard(chineseSite, '.', { language: 'en', music: 'auto' }), LanguageError)
 })
 test('no-key fallback covers every frame for each music choice', async () => {
   delete process.env.MODEL_API_KEY
@@ -53,16 +79,28 @@ test('no-key fallback covers every frame for each music choice', async () => {
 test('SQLite keeps session ownership and job state', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'studio-test-'))
   process.env.DATA_DIR = dir
-  const { db, getJob, history, enqueue, advance } = await import('../server/db.ts')
+  const { db, getJob, getCaptures, history, enqueue, advance } = await import('../server/db.ts')
   try {
     const job = enqueue('one', 'https://example.org', { music: 'auto', language: 'auto' })
     assert.equal(job.stage, 'queued')
     assert.equal(getJob(job.id, 'two'), undefined)
     assert.equal(history('two').length, 0)
+    assert.equal(getCaptures(job.id, 'one'), null)
+    db.prepare('UPDATE jobs SET site=? WHERE id=?').run(JSON.stringify({
+      ...site, capture: { method: 'browser', url: job.url, at: Date.now() },
+      assets: [{ ...site.assets[0], file: 'shot-0.jpg' }],
+    }), job.id)
+    assert.equal(getCaptures(job.id, 'one')?.images[0].file, 'shot-0.jpg')
+    assert.equal(getCaptures(job.id, 'two'), null)
     advance(job.id, 'rendering', 50)
     assert.equal(getJob(job.id, 'one')?.progress, 50)
     advance(job.id, 'completed', 100)
     assert.ok(history('one')[0].finished)
+    const failed = enqueue('one', 'https://example.org', { music: 'auto', language: 'zh' })
+    assert.equal(getJob(failed.id, 'one')?.language, 'zh')
+    db.prepare('UPDATE jobs SET site=(SELECT site FROM jobs WHERE id=?) WHERE id=?').run(job.id, failed.id)
+    advance(failed.id, 'failed', 0, 'Translation unavailable.')
+    assert.equal(getCaptures(failed.id, 'one'), null)
   } finally {
     db.close()
     await rm(dir, { recursive: true, force: true })

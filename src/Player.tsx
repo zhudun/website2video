@@ -7,7 +7,7 @@ function clock(t: number) {
   return '0:' + Math.floor(t).toString().padStart(2, '0')
 }
 
-export function Player({ job, onPlay }: { job?: Job; onPlay: () => void }) {
+export function Player({ job, onPlay }: { job: Job; onPlay: () => void }) {
   const video = useRef<HTMLVideoElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const [time, setTime] = useState(0)
@@ -15,7 +15,7 @@ export function Player({ job, onPlay }: { job?: Job; onPlay: () => void }) {
   const [muted, setMuted] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [error, setError] = useState(false)
-  const path = studioPath(job ? `/api/jobs/${job.id}` : '/sample')
+  const path = studioPath(`/api/jobs/${job.id}`)
   const ended = time >= duration
   const seek = (seconds: number) => {
     if (video.current) video.current.currentTime = seconds
@@ -39,12 +39,11 @@ export function Player({ job, onPlay }: { job?: Job; onPlay: () => void }) {
   const progress = { '--seek': `${time / duration * 100}%` } as CSSProperties
   return <div style={progress}>
     <div className="screen" ref={frame}>
-      <video ref={video} playsInline muted={muted} poster={`${path}/poster.${job ? 'png' : 'jpg'}`}
+      <video ref={video} playsInline muted={muted} poster={`${path}/poster.png`}
         preload="metadata" src={`${path}/video.mp4`} onClick={toggle} onDoubleClick={fullscreen}
         onPlay={() => { setPlaying(true); onPlay() }} onPause={() => setPlaying(false)}
         onTimeUpdate={e => setTime(Math.min(duration, e.currentTarget.currentTime))}
         onEnded={() => setTime(duration)} onError={() => setError(true)} />
-      {!job && <span className="sample">Sample video</span>}
       {error && <div className="media-error">Video unavailable <button onClick={() => { setError(false); video.current?.load() }}>Retry</button></div>}
       <div className="transport flex items-center gap-3">
         <button className="icon" aria-label={playing ? 'Pause' : 'Play'} onClick={toggle}>

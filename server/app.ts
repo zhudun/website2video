@@ -6,7 +6,7 @@ import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
 import files from '@fastify/static'
 import { z } from 'zod'
-import { db, enqueue, getJob, history, jobs } from './db.ts'
+import { db, enqueue, getJob, getCaptures, history, jobs } from './db.ts'
 import { addressBook, parseUrl } from './network.ts'
 import { tracks, type Track } from '../shared.ts'
 
@@ -64,10 +64,19 @@ api.get('/api/jobs/:id', async (req, res) => {
   const job = getJob((req.params as { id: string }).id, req.cookies.studio!)
   return job || res.code(404).send({ error: 'Video not found in this session.' })
 })
+api.get('/api/jobs/:id/captures', async (req, res) => {
+  const { id } = req.params as { id: string }
+  if (!getJob(id, req.cookies.studio!)) return res.code(404).send()
+  return getCaptures(id, req.cookies.studio!)
+})
 api.get('/api/jobs/:id/:file', async (req, res) => {
   const { id, file } = req.params as { id: string; file: string }
-  if (!['video.mp4', 'poster.png', 'caption.txt', 'strip.jpg'].includes(file) ||
-      getJob(id, req.cookies.studio!)?.stage !== 'completed') return res.code(404).send()
+  const job = getJob(id, req.cookies.studio!)
+  if (!job) return res.code(404).send()
+  if (/^shot-\d+\.jpg$/.test(file)) {
+    if (!getCaptures(id, req.cookies.studio!)?.images.some(image => image.file === file)) return res.code(404).send()
+  } else if (!['video.mp4', 'poster.png', 'caption.txt', 'strip.jpg'].includes(file) ||
+      job.stage !== 'completed') return res.code(404).send()
   if (Object.hasOwn(req.query as object, 'download')) res.header('Content-Disposition', `attachment; filename="${file}"`)
   return res.sendFile(file, resolve(jobs, id))
 })

@@ -6,7 +6,7 @@ import {
   Download, FileText, Film, Globe2, History, Image, Link2, LoaderCircle, MonitorPlay,
   Moon, Pause, Play, Plus, RefreshCw, Sparkles, Sun, WandSparkles, X,
 } from 'lucide-react'
-import { tracks, type Job, type Options, type Stage, type Track } from '../shared.ts'
+import { tracks, type CaptureManifest, type Job, type Options, type Stage, type Track } from '../shared.ts'
 import { Player } from './Player.tsx'
 import { currentPage, studioPath } from './paths.ts'
 import '@fontsource-variable/inter'
@@ -62,9 +62,9 @@ function App() {
   const [light, setLight] = useState(localStorage.getItem('theme') === 'light')
   const [list, setList] = useState<Job[]>([])
   const [job, setJob] = useState<Job>()
+  const [captureState, setCaptureState] = useState<{ id: string; manifest: CaptureManifest | null }>()
   const [url, setUrl] = useState('')
   const [options, setOptions] = useState(initial)
-  const [translation, setTranslation] = useState(false)
   const [audio, setAudio] = useState<Track>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -74,6 +74,7 @@ function App() {
   const historyPage = page === '/history'
   const id = page.match(/^\/jobs\/([a-f0-9-]+)$/)?.[1]
   const current = job?.id === id ? job : undefined
+  const captures = captureState?.id === id ? captureState?.manifest : undefined
   const busy = current && isBusy(current)
   const ready = current?.stage === 'completed'
   const same = current && url === current.url && options.language === current.language && options.music === current.music
@@ -103,6 +104,15 @@ function App() {
     return () => removeEventListener('popstate', pop)
   }, [])
   useEffect(() => {
+    if (!id) return
+    const controller = new AbortController()
+    void fetch(studioPath(`/api/jobs/${id}/captures`), { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(result => { if (!controller.signal.aborted) setCaptureState({ id, manifest: result }) })
+      .catch(() => { if (!controller.signal.aborted) setCaptureState({ id, manifest: null }) })
+    return () => controller.abort()
+  }, [id, current?.stage])
+  useEffect(() => {
     let stopped = false
     let timer: number
     let initialJob = true
@@ -111,11 +121,10 @@ function App() {
       try {
         const response = await fetch(studioPath('/api/jobs'))
         if (!response.ok) throw new Error()
-        const data: { jobs: Job[]; translation: boolean } = await response.json()
+        const data: { jobs: Job[] } = await response.json()
         if (stopped) return
         setOnline(true)
         setList(data.jobs)
-        setTranslation(data.translation)
         if (data.jobs.some(isBusy)) delay = 2000
         if (id) {
           const detail = await fetch(studioPath(`/api/jobs/${id}`))
@@ -222,8 +231,8 @@ function App() {
             <Globe2 size={18} />
             <select id="language" value={options.language} onChange={e => setOptions({ ...options, language: e.target.value as Options['language'] })}>
               <option value="auto">Auto-detect</option>
-              <option value="en" disabled={!translation}>English{!translation && ' (model required)'}</option>
-              <option value="zh" disabled={!translation}>Chinese{!translation && ' (model required)'}</option>
+              <option value="en">English</option>
+              <option value="zh">中文</option>
             </select>
             <ChevronDown className="chevron" size={17} />
           </div>
@@ -257,8 +266,26 @@ function App() {
           <h2>{status[current.stage]}</h2>
           <p>{busy ? current.name || host(current) : current.error}</p>
           {busy && <><div className="meter"><motion.div animate={{ width: `${current.progress}%` }} /></div><strong>{current.progress}%</strong></>}
-        </div> : <Player key={id || 'sample'} job={current} onPlay={stopMusic} />}
-        {ready && current && <Exports job={current} />}
+        </div> : ready && current && captures ? <Player key={current.id} job={current} onPlay={stopMusic} /> :
+          <div className="pending" aria-live="polite">
+            {ready ? captures === undefined ? <LoaderCircle className="animate-spin" /> : <CircleAlert /> : <MonitorPlay size={32} />}
+            <h2>{ready ? captures === undefined ? 'Loading captures' : 'Source screenshots unavailable' : 'No video selected'}</h2>
+          </div>}
+        {captures && <section className="sources">
+          <div className="flex items-center justify-between gap-2">
+            <h2>Website captures</h2>
+            <a className="minor" href={captures.url} target="_blank" rel="noreferrer"><ArrowUpRight size={16} />Source website</a>
+          </div>
+          <div className="capture-grid">
+            {captures.images.map((image, index) => <a key={image.file} className="capture"
+              href={studioPath(`/api/jobs/${id}/${image.file}`)} target="_blank" rel="noreferrer"
+              title={`Open capture ${index + 1}`}>
+              <img src={studioPath(`/api/jobs/${id}/${image.file}`)} alt={image.title} loading="lazy" />
+              <span>{index + 1}. {image.title}</span>
+            </a>)}
+          </div>
+        </section>}
+        {ready && current && captures && <Exports job={current} />}
       </section>
     </main>}
   </>

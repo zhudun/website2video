@@ -17,7 +17,7 @@ COPY --from=build /app/dist /usr/share/nginx/html
 FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production DATA_DIR=/data PORT=4180 API_HOST=0.0.0.0
 ENV FFMPEG_PATH=/usr/bin/ffmpeg FFPROBE_PATH=/usr/bin/ffprobe
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk fonts-liberation ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends chromium ffmpeg fonts-noto-cjk fonts-liberation ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o node -g node /data
 WORKDIR /app

@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
-import { chromium, type Browser } from 'playwright-core'
+import { chromium, type Browser, type Page } from 'playwright-core'
 import sharp from 'sharp'
 import { addressBook, localProxy, parseUrl } from './network.ts'
 
@@ -8,37 +8,57 @@ export type Asset = { file: string; title: string; detail: string; focus: number
 export type Site = {
   domain: string; name: string; headline: string; description: string; color: string
   action: string; assets: Asset[]
+  capture?: { method: 'browser'; url: string; at: number }
 }
+
+export class CaptureError extends Error {}
 
 function chromePath() {
   return [
     process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '/usr/bin/chromium',
+    '/usr/bin/google-chrome-stable', '/usr/bin/google-chrome', '/usr/bin/chromium-browser',
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   ].find(file => file && existsSync(file))
 }
 
 export function browserConfig() {
-  if (process.env.CAPTURE_MODE === 'html') return { html: true }
+  if (process.env.CAPTURE_MODE === 'html') {
+    throw new CaptureError('HTML-only capture is disabled. Configure a browser to capture the real website.')
+  }
   const account = process.env.CLOUDFLARE_ACCOUNT_ID
   const custom = process.env.BROWSER_CDP_URL
   if (custom) return { endpoint: custom }
   const token = process.env.CLOUDFLARE_API_TOKEN
   if (account || token) {
-    if (!account || !token) throw new Error('Browser Run requires both an account ID and an API token.')
+    if (!account || !token) throw new CaptureError('Browser Run requires both an account ID and an API token.')
     return { endpoint: `wss://api.cloudflare.com/client/v4/accounts/${account}/browser-run/devtools/browser`, token }
   }
   const executablePath = chromePath() || chromium.executablePath()
-  if (!existsSync(executablePath)) throw new Error('Configure Browser Run, BROWSER_CDP_URL or an installed CHROME_PATH.')
+  if (!existsSync(executablePath)) throw new CaptureError('Website screenshots require an installed Chromium browser or a configured remote browser.')
   return { executablePath }
 }
 
+async function settle(page: Page, top: number) {
+  await page.evaluate(scrollTop => window.scrollTo({ top: scrollTop, behavior: 'instant' }), top)
+  await page.waitForTimeout(450)
+  await page.evaluate(async () => {
+    const visibleImages = [...document.images].filter(image => {
+      const rect = image.getBoundingClientRect()
+      return rect.bottom > 0 && rect.top < innerHeight && rect.width > 80
+    })
+    await Promise.race([
+      Promise.all([document.fonts.ready, ...visibleImages.map(image => image.decode().catch(() => {}))]),
+      new Promise(done => setTimeout(done, 1800)),
+    ])
+  })
+}
+
 export async function capture(source: string, dir: string): Promise<Site> {
+  const { endpoint, token, executablePath } = browserConfig()
   const url = parseUrl(source)
   const resolve = addressBook()
   await resolve(url)
-  const { endpoint, token, executablePath, html } = browserConfig()
-  if (html) return (await import('./static.ts')).captureHtml(url, dir)
   const proxy = endpoint ? undefined : await localProxy(resolve)
   let browser: Browser | undefined
   let timer: NodeJS.Timeout | undefined
@@ -48,9 +68,10 @@ export async function capture(source: string, dir: string): Promise<Site> {
       : await chromium.launch({
           executablePath, chromiumSandbox: true,
           proxy: { server: proxy!.url, bypass: '<-loopback>' },
-          args: ['--disable-background-networking', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
+          args: ['--disable-background-networking', '--disable-dev-shm-usage',
+            '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
         })
-    timer = setTimeout(() => void browser?.close().catch(() => {}), 55000)
+    timer = setTimeout(() => void browser?.close().catch(() => {}), 90000)
     const context = await browser.newContext({
       viewport: { width: 1440, height: 810 }, reducedMotion: 'reduce', serviceWorkers: 'block',
       acceptDownloads: false,
@@ -62,7 +83,7 @@ export async function capture(source: string, dir: string): Promise<Site> {
     await context.route('**/*', async route => {
       try {
         const req = route.request()
-        if (++requests > 350 || !['GET', 'HEAD'].includes(req.method()) ||
+        if (++requests > 600 || !['GET', 'HEAD'].includes(req.method()) ||
             ['media', 'eventsource'].includes(req.resourceType())) return await route.abort()
         const target = parseUrl(req.url())
         if (endpoint) await resolve(target)
@@ -70,22 +91,30 @@ export async function capture(source: string, dir: string): Promise<Site> {
       } catch { await route.abort().catch(() => {}) }
     })
     const response = await page.goto(url.href, { timeout: 28000, waitUntil: 'domcontentloaded' })
-    if (!response?.ok()) throw new Error(`The site returned ${response?.status() ?? 'no content'}.`)
+    if (!response?.ok()) throw new CaptureError(`The website returned ${response?.status() ?? 'no content'}; no screenshots were generated.`)
     await resolve(parseUrl(page.url()))
     await page.waitForLoadState('load', { timeout: 6000 }).catch(() => {})
-    await page.waitForTimeout(1000)
+    await page.waitForFunction(() => document.body?.innerText.trim().length > 70 ||
+      [...document.images].some(image => image.complete && image.naturalWidth > 400), undefined, { timeout: 8000 }).catch(() => {})
     await page.evaluate(async () => {
       await Promise.race([document.fonts.ready, new Promise(done => setTimeout(done, 2000))])
       for (const el of document.querySelectorAll<HTMLElement>('[id*="cookie" i],[class*="cookie-banner" i], [id*="consent" i]')) {
         if (getComputedStyle(el).position === 'fixed' && el.offsetHeight < innerHeight * .65) el.style.display = 'none'
       }
     })
+    const preloadHeight = await page.evaluate(() => Math.min(document.documentElement.scrollHeight, 6000))
+    for (let top = 600; top < preloadHeight; top += 650) {
+      await page.evaluate(scrollTop => window.scrollTo({ top: scrollTop, behavior: 'instant' }), top)
+      await page.waitForTimeout(180)
+    }
+    await settle(page, 0)
     const info = await page.evaluate(() => {
       const text = (node?: Element | null) => (node as HTMLElement | null)?.innerText?.trim().replace(/\s+/g, ' ') || ''
       const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"],meta[property="${name}"]`)?.content.trim() || ''
       const visible = (el: Element) => {
         const rect = el.getBoundingClientRect()
-        return rect.width > 28 && rect.height > 10 && rect.left < innerWidth && rect.right > 0 && !el.closest('footer,aside,nav,[hidden]')
+        return rect.width > 28 && rect.height > 10 && rect.left < innerWidth && rect.right > 0 &&
+          getComputedStyle(el).visibility !== 'hidden' && !el.closest('footer,aside,nav,[hidden]')
       }
       const heads = [...document.querySelectorAll('h1,h2,h3,[role="heading"]')].filter(visible)
       const hero = heads.find(el => el.matches('h1')) || heads[0]
@@ -114,58 +143,54 @@ export async function capture(source: string, dir: string): Promise<Site> {
         const block = el.closest('article,section') || el.parentElement?.parentElement
         const paragraph = el.parentElement?.querySelector('p')
         const detail = text(paragraph || block?.querySelector('p')).slice(0, 250)
-        const bottom = paragraph?.getBoundingClientRect().bottom || rect.bottom
-        const parent = el.parentElement!.getBoundingClientRect()
-        // A compact feature column should not include unrelated content below its row.
-        const crop = paragraph && parent.width > 160 && parent.width < 680 && bottom - rect.top < 540
-          ? { left: Math.max(0, Math.floor(parent.left)), right: Math.min(1440, Math.ceil(parent.right)),
-              top: Math.round(rect.top + scrollY) - 18, bottom: Math.round(bottom + scrollY) + 24 }
-          : undefined
         return { y: Math.round(rect.top + scrollY), title: text(el).slice(0, 110), detail,
-          focus: Math.min(.78, Math.max(.22, (rect.left + rect.width / 2) / innerWidth)), crop }
+          focus: .5, visual: false }
       })
+      const visuals = [...document.querySelectorAll('img,video,canvas')]
+        .filter(el => {
+          const rect = el.getBoundingClientRect()
+          return visible(el) && rect.width >= 400 && rect.height >= 220 &&
+            rect.top + scrollY > 600 && rect.top + scrollY < 16000
+        }).slice(0, 12).map(el => {
+          const rect = el.getBoundingClientRect()
+          const heading = heads.filter(head => head.getBoundingClientRect().top <= rect.top).at(-1) || hero
+          const block = el.closest('section,article') || el.parentElement
+          return { y: Math.round(rect.top + scrollY), title: text(heading).slice(0, 110) || headline,
+            detail: text(block?.querySelector('p')).slice(0, 250), focus: .5, visual: true }
+        })
       return { domain, name: name.slice(0, 40), headline, description: description.slice(0, 500),
-        action, color, regions, body: text(document.body).slice(0, 500), height: document.body.scrollHeight }
+        action, color, regions: [...regions, ...visuals], body: text(document.body).slice(0, 500),
+        height: document.documentElement.scrollHeight }
     })
     const { body, regions, height, ...site } = info
     if (!body || /just a moment|verify you are human|access denied|captcha|checking your browser|安全验证/i.test(`${site.headline} ${body.slice(0, 90)}`) ||
-        (!site.description && !regions.length && body.length < 70)) throw new Error('No usable public content.')
+        (!site.description && !regions.length && body.length < 70)) {
+      throw new CaptureError('The website did not expose usable public content. No replacement images were generated.')
+    }
     const assets: Asset[] = []
     const hashes: Buffer[] = []
-    const positions: typeof regions = [{ y: 0, title: site.headline, detail: site.description, focus: .5, crop: undefined }]
-    for (const region of regions.sort((a, b) => Number(!!b.detail) - Number(!!a.detail))) {
+    const positions: typeof regions = [{ y: 0, title: site.headline, detail: site.description, focus: .5, visual: false }]
+    for (const region of regions.sort((first, second) =>
+      Number(second.visual) * 2 + Number(!!second.detail) - Number(first.visual) * 2 - Number(!!first.detail))) {
       const y = Math.max(0, Math.min(height - 810, region.y - 138))
-      const sameRow = positions.filter(previous => Math.abs(previous.y - y) < 300)
-      if (!sameRow.length || (region.crop && sameRow.every(previous => previous.crop &&
-          Math.abs(previous.focus - region.focus) > .12))) positions.push({ ...region, y })
-      if (positions.length >= 5) break
+      if (positions.every(previous => Math.abs(previous.y - y) >= 400)) positions.push({ ...region, y })
+      if (positions.length >= 6) break
     }
     positions.sort((a, b) => a.y - b.y)
-    const cdp = await context.newCDPSession(page)
-    let previousY = -1
-    let shot: Buffer | undefined
-    for (const { y, crop, ...item } of positions) {
-      if (previousY !== y || !shot) {
-        await page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), y)
-        await page.waitForTimeout(y ? 650 : 200)
-        const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 94 })
-        shot = Buffer.from(data, 'base64')
-        previousY = y
-      }
+    for (const { y, visual, ...item } of positions) {
+      await settle(page, y)
+      const shot = await page.screenshot({ type: 'jpeg', quality: 94, animations: 'disabled', timeout: 12000 })
       const image = sharp(shot)
-      const cropped = !!crop && crop.top >= y && crop.bottom <= y + 810 &&
-        crop.bottom - crop.top > 80 && crop.right - crop.left > 160
-      if (cropped) image.extract({ left: crop.left, top: crop.top - y, width: crop.right - crop.left, height: crop.bottom - crop.top })
       const hash = await image.clone().resize(40, 24, { fit: 'fill' }).greyscale().raw().toBuffer()
       if (Math.max(...hash) - Math.min(...hash) < 10 ||
           hashes.some(h => hash.reduce((d, x, i) => d + Math.abs(x - h[i]), 0) / hash.length < 4)) continue
       hashes.push(hash)
       const file = `shot-${assets.length}.jpg`
       await image.jpeg({ quality: 95 }).toFile(join(dir, file))
-      assets.push({ file, ...item, cropped })
+      assets.push({ file, ...item })
     }
-    if (!assets.length) throw new Error('The website did not produce a visible image.')
-    return { ...site, assets }
+    if (!assets.length) throw new CaptureError('The browser produced only blank screenshots. No replacement images were generated.')
+    return { ...site, assets, capture: { method: 'browser', url: page.url(), at: Date.now() } }
   } finally {
     clearTimeout(timer)
     await browser?.close().catch(() => {})

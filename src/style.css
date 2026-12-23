@@ -102,7 +102,6 @@ select option { background: var(--surface); }
 .screen, .pending { aspect-ratio: 16/9; border-radius: 8px; position: relative; overflow: hidden; background: #050505; }
 .screen { color: white; }
 .screen video { display: block; height: 100%; width: 100%; object-fit: contain; cursor: pointer; }
-.sample { position: absolute; left: 19px; top: 18px; padding: 5px 10px; font-size: 12px; font-weight: 500; line-height: 1.4; border-radius: 5px; background: #0d0c1e80; backdrop-filter: blur(12px); pointer-events: none; }
 .transport { position: absolute; inset: auto 0 0; padding: 52px 16px 14px; background: linear-gradient(transparent, #030305b8); pointer-events: none; }
 .transport > * { pointer-events: auto; }
 .transport .icon { color: white; }
@@ -123,6 +122,13 @@ select option { background: var(--surface); }
 .head::before { content: ''; position: absolute; left: -4px; top: -1px; background: var(--accent); width: 10px; height: 10px; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); }
 .media-error { position: absolute; inset: 0; display: grid; place-content: center; background: #111; text-align: center; gap: 8px; }
 .media-error button { color: var(--lime); }
+.sources { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
+.sources .minor { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.capture-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 14px; margin-top: 14px; }
+.capture { min-width: 0; }
+.capture img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: contain; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.capture span { display: block; margin-top: 7px; font-size: 12px; color: var(--sub); overflow-wrap: anywhere; }
+.capture:hover img { border-color: var(--accent); }
 .pending, .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 14px; padding: 24px; background: var(--surface); }
 .pending svg { color: var(--accent); }
 .pending p, .exports p { font-size: 14px; color: var(--sub); line-height: 1.6; overflow-wrap: anywhere; }
@@ -180,7 +186,6 @@ select option { background: var(--surface); }
   .song label { height: 42px; }
   .generate { margin-top: 20px; }
   .strip img { height: 44px; }
-  .sample { top: 10px; left: 10px; padding: 4px 8px; font-size: 10px; }
   .transport { padding: 23px 7px 6px; gap: 3px; }
   .timing { font-size: 11px; }
   .record { grid-template-columns: 96px 1fr auto; gap: 12px; }

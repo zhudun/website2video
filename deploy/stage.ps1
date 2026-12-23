@@ -53,7 +53,7 @@ npm ci --omit=dev --ignore-scripts --no-audit --no-fund --fetch-retries=1 --fetc
 for bin in node_modules/@ffmpeg-installer/linux-x64/ffmpeg node_modules/@ffprobe-installer/linux-x64/ffprobe; do
   if [ -f "$bin" ]; then chmod 755 "$bin"; fi
 done
-export CAPTURE_MODE=html
+export CAPTURE_MODE=browser
 node deploy/preflight.ts
 if [ __INSTALL__ = yes ]; then bash deploy/install.sh; fi
 '@

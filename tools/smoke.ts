@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { mkdtemp, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Job } from '../shared.ts'
+import type { CaptureManifest, Job } from '../shared.ts'
 
 await mkdir('out', { recursive: true })
 const dir = await mkdtemp(resolve('out/smoke-'))
@@ -58,6 +58,18 @@ try {
   }
   assert.equal(stage, 'completed')
   assert.ok(restarted)
+  assert.equal((await fetch(`${url}/captures`)).status, 404)
+  const captures = await (await fetch(`${url}/captures`, { headers: { cookie } })).json() as CaptureManifest
+  assert.ok(captures.images.length > 0)
+  for (const image of captures.images) {
+    const endpoint = `${url}/${image.file}`
+    assert.equal((await fetch(endpoint)).status, 404)
+    const screenshot = await fetch(endpoint, { headers: { cookie } })
+    assert.equal(screenshot.status, 200)
+    assert.match(screenshot.headers.get('content-type')!, /image\/jpeg/)
+    assert.ok((await screenshot.arrayBuffer()).byteLength > 1000)
+  }
+  console.log('Retained source screenshots', captures.images.length, captures.url)
   for (const file of ['video.mp4', 'poster.png', 'caption.txt']) {
     const endpoint = `${url}/${file}?download`
     assert.equal((await fetch(endpoint)).status, 404)

@@ -11,6 +11,7 @@ import { duration, fps, totalFrames, tracks, type Track } from '../shared.ts'
 import type { Site } from './capture.ts'
 import type { Scene, Story } from './story.ts'
 import { fontFamily } from './fonts.ts'
+import { captureManifest } from './sources.ts'
 
 const run = promisify(execFile)
 const require = createRequire(import.meta.url)
@@ -99,6 +100,7 @@ function palette(value: string) {
 }
 
 export async function render(dir: string, site: Site, story: Story, progress: (frame: number) => void) {
+  if (!captureManifest(site)) throw new Error('Real website screenshots are required before rendering.')
   const images = await Promise.all(site.assets.map(asset => loadImage(join(dir, asset.file))))
   const { ink, accent, soft } = palette(site.color)
   const cache = new Map<Scene, string[]>()

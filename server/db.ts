@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Job, Options, Stage } from '../shared.ts'
+import { captureManifest } from './sources.ts'
 
 const root = resolve(process.env.DATA_DIR || 'data')
 export const jobs = resolve(root, 'jobs')
@@ -27,6 +28,10 @@ export function getJob(id: string, owner: string) {
 }
 export function history(owner: string) {
   return db.prepare(`SELECT ${fields} FROM jobs WHERE owner=? ORDER BY created DESC LIMIT 50`).all(owner) as Job[]
+}
+export function getCaptures(id: string, owner: string) {
+  const row = db.prepare('SELECT site,stage FROM jobs WHERE id=? AND owner=?').get(id, owner)
+  return row?.site && row.stage !== 'failed' ? captureManifest(JSON.parse(String(row.site))) : null
 }
 export function enqueue(owner: string, url: string, options: Options) {
   const id = randomUUID()

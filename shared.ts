@@ -6,6 +6,11 @@ export const tracks = {
 
 export type Track = keyof typeof tracks
 export type Options = { music: Track | 'auto'; language: 'auto' | 'en' | 'zh' }
+export type CaptureManifest = {
+  url: string
+  capturedAt: number
+  images: { file: string; title: string }[]
+}
 export const stages = ['queued', 'capturing', 'analyzing', 'waiting', 'rendering', 'checking', 'completed', 'failed'] as const
 export type Stage = typeof stages[number]
 export type Job = Options & {

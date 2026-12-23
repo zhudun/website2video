@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Job } from '../shared.ts'
+import sharp from 'sharp'
+import type { CaptureManifest, Job } from '../shared.ts'
 
 const origin = new URL(process.argv[2] || 'http://127.0.0.1:8180')
 if (origin.protocol !== 'https:' && origin.hostname !== '127.0.0.1') throw new Error('Use HTTPS for a remote check.')
@@ -58,6 +59,21 @@ async function check(url: string, i: number) {
     await delay(2000)
   }
   assert.equal(stage, 'completed')
+  const capturePath = `${path}/captures`
+  assert.equal((await request(capturePath, { headers: other })).status, 404)
+  const captures = await (await request(capturePath, { headers })).json() as CaptureManifest
+  assert.ok(captures.images.length > 0)
+  for (const image of captures.images) {
+    const endpoint = `${path}/${image.file}`
+    assert.equal((await request(endpoint, { headers: other })).status, 404)
+    const screenshot = await request(endpoint, { headers })
+    assert.equal(screenshot.status, 200)
+    const metadata = await sharp(Buffer.from(await screenshot.arrayBuffer())).metadata()
+    assert.equal(metadata.format, 'jpeg')
+    assert.equal(metadata.width, 1440)
+    assert.equal(metadata.height, 810)
+  }
+  console.log(`${url} browser screenshots: ${captures.images.length} from ${captures.url}`)
   const range = await request(`${path}/video.mp4`, { headers: { ...headers, range: 'bytes=0-99' } })
   assert.equal(range.status, 206)
   assert.equal((await range.arrayBuffer()).byteLength, 100)
@@ -75,7 +91,10 @@ async function check(url: string, i: number) {
   console.log(`Passed ${url} in ${elapsed()}s including downloads`)
 }
 
-const results = await Promise.allSettled(['https://cn.vuejs.org/', 'https://www.rust-lang.org/'].map(check))
+const targets = process.argv.slice(3)
+if (targets.length && targets.length !== 2) throw new Error('Specify two public websites for the deployment check.')
+const results = await Promise.allSettled((targets.length ? targets :
+  ['https://cn.vuejs.org/', 'https://www.rust-lang.org/']).map(check))
 clearInterval(sampling)
 if (Number.isFinite(available)) console.log(`System: min available ${available} MiB, peak swap used ${swap} MiB (2s samples)`)
 for (const result of results) {

@@ -22,7 +22,7 @@ mkdir -m 755 "$root"
 cp -R dist server shared.ts package.json assets node_modules "$root/"
 chmod -R a+rX "$root"
 install -m 755 "$(command -v node)" "$root/node"
-printf 'CAPTURE_MODE=html\n' > "$root/.env"
+printf 'CAPTURE_MODE=browser\n' > "$root/.env"
 chmod 600 "$root/.env"
 install -m 644 "deploy/$unit" "/etc/systemd/system/$unit"
 systemctl daemon-reload

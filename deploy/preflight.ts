@@ -16,5 +16,5 @@ if (!/Noto Sans (CJK|SC)|Microsoft YaHei|PingFang|Source Han Sans|WenQuanYi/i.te
   console.warn('No known Chinese font detected. Check a Chinese export before publishing.')
 }
 console.log('Encoder, FFprobe, Canvas and Sharp are available.')
-const { endpoint, html } = browserConfig()
-console.log('Capture mode', html ? 'public HTML' : endpoint ? 'remote' : 'local')
+const { endpoint } = browserConfig()
+console.log('Capture mode', endpoint ? 'remote browser screenshots' : 'local browser screenshots')
